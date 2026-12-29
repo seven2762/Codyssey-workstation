@@ -1,8 +1,11 @@
 """Canny 윤곽선과 밝은 영역을 이용한 문서 스캐너."""
 import argparse
 import math
+import os
+import sys
 from datetime import datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import cv2 as cv
 import numpy as np
@@ -13,12 +16,51 @@ SIZES = {'a4': (990, 1400), 'landscape': (1400, 990),
 DEFAULT = (5, 20, 60)
 
 
+def read_image(path):
+    """파일을 열 수 없는 경우와 이미지가 손상된 경우를 구분한다."""
+    path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(f'이미지 파일을 찾을 수 없습니다. {path}')
+    if not path.is_file():
+        raise ValueError(f'사진 파일을 선택하세요. {path}')
+    if not os.access(path, os.R_OK):
+        raise PermissionError(f'이미지 읽기 권한이 없습니다. {path}')
+    try:
+        image = cv.imread(str(path))
+    except cv.error as exc:
+        raise ValueError(f'이미지 해석에 실패했습니다. 파일 크기와 형식을 확인하세요. {path}') from exc
+    if image is None or image.size == 0:
+        raise ValueError(f'손상되었거나 지원하지 않는 이미지입니다. {path}')
+    return image
+
+
+def validate_image(image):
+    if (not isinstance(image, np.ndarray) or image.ndim != 3 or image.shape[2] != 3
+            or image.dtype != np.uint8 or image.size == 0):
+        raise ValueError('비어 있지 않은 8비트 BGR 사진이 필요합니다.')
+
+
+def validate_params(params):
+    if (not isinstance(params, (tuple, list)) or len(params) != 3
+            or any(type(v) is not int for v in params)):
+        raise ValueError('커널 크기, Low, High는 정수 세 개로 입력하세요.')
+    k, low, high = params
+    if k not in range(1, 32, 2) or not 0 <= low < high <= 255:
+        raise ValueError('K는 1~31 홀수, 0 ≤ LOW < HIGH ≤ 255')
+
+
 def order_points(points):
     """화면에서 가장 수평에 가까운 변 쌍을 위·아래로 정한다."""
-    points = np.asarray(points, dtype=np.float32).reshape(4, 2)
+    points = np.asarray(points, dtype=np.float32)
+    if points.size != 8 or not np.isfinite(points).all():
+        raise ValueError('유효한 좌표 네 쌍이 필요합니다.')
+    points = points.reshape(4, 2)
     cx, cy = points.mean(axis=0)
     # 이미지 좌표에서는 아래가 +y이므로 각도가 증가하면 시계 방향이다.
     ring = sorted(points, key=lambda p: math.atan2(p[1] - cy, p[0] - cx))
+
+    if not cv.isContourConvex(np.float32(ring)):
+        raise ValueError('서로 다른 네 점으로 볼록 사각형을 만들 수 없습니다.')
 
     def horizontal(i):
         x, y = ring[(i + 1) % 4] - ring[i]
@@ -66,9 +108,13 @@ def edge_support(points, nearby, gray):
 
 
 def detect(image, params=DEFAULT):
+    validate_params(params)
+    validate_image(image)
     kernel, low, high = params
     height, width = image.shape[:2]
     scale = min(1.0, 1000 / max(width, height))
+    if min(height, width) * scale < 2:
+        raise ValueError('이미지가 너무 작거나 한쪽으로 길어 문서를 검출할 수 없습니다.')
     small = cv.resize(image, None, fx=scale, fy=scale, interpolation=cv.INTER_AREA)
     gray = cv.cvtColor(small, cv.COLOR_BGR2GRAY)
     blur = cv.GaussianBlur(gray, (kernel, kernel), 0)
@@ -101,7 +147,16 @@ def detect(image, params=DEFAULT):
 
 
 def rectify(image, points, size):
+    validate_image(image)
+    if (not isinstance(size, (tuple, list)) or len(size) != 2
+            or any(type(v) is not int or v < 2 for v in size)):
+        raise ValueError('출력 크기는 가로와 세로가 각각 2픽셀 이상의 정수여야 합니다.')
     w, h = size
+    points = np.asarray(points, dtype=np.float32)
+    if (points.shape != (4, 2) or not np.isfinite(points).all()
+            or not cv.isContourConvex(points) or (points < 0).any()
+            or (points >= image.shape[1::-1]).any()):
+        raise ValueError('사진 안에 있는 네 모서리를 순서대로 지정하세요.')
     target = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]])
     matrix = cv.getPerspectiveTransform(points, target)
     flat = cv.warpPerspective(image, matrix, size)
@@ -123,11 +178,30 @@ def overlay(image, points):
     return marked
 
 
-def save(path, scan):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not cv.imwrite(str(path), scan):
-        raise OSError(f'저장 실패 {path}')
-    print(f'저장 완료 {path}')
+def save(path, scan, *, verbose=True):
+    """쓰기 도중 실패해도 기존 스캔을 보존한다."""
+    if not isinstance(scan, np.ndarray) or scan.size == 0:
+        raise ValueError('저장할 이미지가 비어 있습니다.')
+    path = Path(path)
+    temp = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=path.parent, suffix=path.suffix, delete=False) as file:
+            temp = Path(file.name)
+        if not cv.imwrite(str(temp), scan):
+            raise OSError('이미지 기록에 실패했습니다.')
+        temp.replace(path)
+        temp = None
+    except (OSError, cv.error) as exc:
+        raise OSError(f'저장 실패 {path} — 쓰기 권한과 남은 용량을 확인하세요. ({exc})') from exc
+    finally:
+        if temp is not None:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError as exc:
+                print(f'임시 파일 정리 실패 {exc}', file=sys.stderr)
+    if verbose:
+        print(f'저장 완료 {path}')
 
 
 def preview(image):
@@ -149,7 +223,7 @@ def interactive(image, camera, size, stem, defaults):
     while True:
         if camera is not None:
             ok, image = camera.read()
-            if not ok:
+            if not ok or image is None or image.size == 0:
                 raise OSError('웹캠 프레임을 읽지 못했습니다.')
         n, low, high = [cv.getTrackbarPos(label, panel) for label in labels]
         params = (2 * n + 1, low, max(low + 1, high))
@@ -175,51 +249,80 @@ def interactive(image, camera, size, stem, defaults):
             break
         if key == ord('s') and scan is not None:
             stamp = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
-            save(Path('output') / f'{stem}_{stamp}.png', scan)
+            try:
+                save(Path('output') / f'{stem}_{stamp}.png', scan)
+            except OSError as exc:
+                print(f'{exc} 원인을 해결한 뒤 s로 다시 저장하세요.', file=sys.stderr)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
-    source.add_argument('image', nargs='?', type=Path)
+    source.add_argument('image', nargs='?')
     source.add_argument('--camera', action='store_true')
     parser.add_argument('--format', choices=SIZES, default='a4')
     parser.add_argument('--no-gui', action='store_true', help='바로 PNG 저장')
     parser.add_argument('--params', nargs=3, type=int, metavar=('K', 'LOW', 'HIGH'), default=DEFAULT)
     args = parser.parse_args()
-    k, low, high = args.params
-    if k not in range(1, 32, 2) or not 0 <= low < high <= 255:
-        parser.error('K는 1~31 홀수, 0 ≤ LOW < HIGH ≤ 255')
+    try:
+        validate_params(args.params)
+    except ValueError as exc:
+        parser.error(str(exc))
     size = SIZES[args.format]
     if args.camera and args.no_gui:
         parser.error('웹캠은 GUI에서 사용하세요.')
     camera = None
+    gui_started = False
     try:
-        if args.camera:
-            camera = cv.VideoCapture(0)
-            if not camera.isOpened():
-                raise OSError('웹캠 연결과 카메라 권한을 확인하세요.')
-            interactive(None, camera, size, 'camera', args.params)
-        else:
-            path = args.image or Path(input('이미지 경로 > ').strip().strip('"\''))
-            path = path.expanduser()
-            image = cv.imread(str(path))
-            if image is None:
-                raise OSError(f'이미지를 열 수 없습니다. {path}')
+        if not args.camera:
+            raw = args.image
+            if raw is None:
+                raw = input('이미지 경로 > ').strip().strip('"\'')
+            if not raw.strip():
+                parser.error('이미지 경로를 입력하세요.')
+            try:
+                path = Path(raw).expanduser()
+            except RuntimeError as exc:
+                raise ValueError(f'홈 폴더 경로를 확인하세요. {raw}') from exc
+            image = read_image(path)
             if args.no_gui:
                 _, _, points = detect(image, args.params)
                 if points is None:
                     parser.exit(1, '문서 미검출. --params를 조절하세요.\n')
                 save(Path('output') / f'{path.stem}_scan.png', rectify(image, points, size))
-            else:
-                interactive(image, None, size, path.stem, args.params)
-    except (OSError, cv.error, EOFError) as exc:
+                return
+        if (sys.platform.startswith('linux') and not args.no_gui
+                and not (os.getenv('DISPLAY') or os.getenv('WAYLAND_DISPLAY'))):
+            raise OSError('화면을 찾지 못했습니다. 사진은 --no-gui 옵션으로 실행하세요.')
+        if args.camera:
+            camera = cv.VideoCapture(0)
+            if not camera.isOpened():
+                raise OSError('웹캠 연결과 카메라 권한을 확인하세요.')
+            image, stem = None, 'camera'
+        else:
+            stem = path.stem
+        gui_started = True
+        interactive(image, camera, size, stem, args.params)
+    except KeyboardInterrupt:
+        parser.exit(130, '\n사용자가 실행을 중단했습니다.\n')
+    except EOFError:
+        parser.exit(1, '이미지 경로 입력이 중단되었습니다.\n')
+    except cv.error as exc:
+        hint = ' 창이 열리지 않으면 --no-gui로 실행하세요.' if gui_started and not args.camera else ''
+        parser.exit(1, f'OpenCV 처리 실패{hint} {exc}\n')
+    except (OSError, ValueError) as exc:
         parser.exit(1, f'{exc}\n')
     finally:
         if camera is not None:
-            camera.release()
-        if not args.no_gui:
-            cv.destroyAllWindows()
+            try:
+                camera.release()
+            except cv.error as exc:
+                print(f'웹캠 해제 실패 {exc}', file=sys.stderr)
+        if gui_started:
+            try:
+                cv.destroyAllWindows()
+            except cv.error as exc:
+                print(f'창 정리 실패 {exc}', file=sys.stderr)
 
 
 if __name__ == '__main__':

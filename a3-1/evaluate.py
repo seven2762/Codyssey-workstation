@@ -1,5 +1,6 @@
 """공식 20장 평가. 수동 좌표는 판정과 별도 각도 실험에만 사용한다."""
 import csv
+import sys
 import math
 from pathlib import Path
 
@@ -9,7 +10,7 @@ import matplotlib.pyplot as plt
 import cv2 as cv
 import numpy as np
 
-from scanner import DEFAULT, SIZES, detect, overlay, rectify
+from scanner import DEFAULT, SIZES, detect, overlay, read_image, rectify, save
 
 REPORT = Path('results')
 TRIALS = {'A': DEFAULT, 'B': (3, 10, 30), 'C': (7, 70, 210),
@@ -73,22 +74,59 @@ def plot_histograms(histograms, easy):
     plt.close(fig)
 
 
+def load_cases(path):
+    """평가를 시작하기 전에 표준 테스트셋과 CSV의 대응을 검사한다."""
+    with path.open(encoding='utf-8-sig', newline='') as file:
+        reader = csv.DictReader(file, strict=True)
+        required = {'id', 'group', 'format', 'corners'}
+        if not required.issubset(reader.fieldnames or []):
+            raise ValueError(f'{path}에 id, group, format, corners 열이 필요합니다.')
+        cases = list(reader)
+    if [c['id'] for c in cases] != [f'{i:02}' for i in range(1, 21)]:
+        raise ValueError(f'{path}의 사진 번호는 01부터 20까지 순서대로 한 번씩 필요합니다.')
+    groups = [c['group'] for c in cases]
+    if any(groups.count(group) != 5 for group in ('정면', '그림자', '사선', '복잡')):
+        raise ValueError(f'{path}에는 정면, 그림자, 사선, 복잡 조건이 각각 5장씩 필요합니다.')
+    for case in cases:
+        label = f"{path} 사진 {case['id']}"
+        if case['format'] not in SIZES:
+            raise ValueError(f'{label}의 출력 규격을 확인하세요.')
+        coords = case['corners']
+        if coords is None or None in case or (not coords and case['group'] == '정면'):
+            raise ValueError(f'{label}의 기준점 열을 확인하세요.')
+        if coords:
+            try:
+                points = np.float32(coords.split()).reshape(4, 2)
+            except ValueError as exc:
+                raise ValueError(f'{label}의 기준점은 숫자 8개로 입력하세요.') from exc
+            if (not np.isfinite(points).all() or (points < 0).any()
+                    or (points > 1000).any() or not cv.isContourConvex(points)):
+                raise ValueError(f'{label}의 기준점 범위와 순서를 확인하세요.')
+            case['corners'] = points
+        else:
+            case['corners'] = None
+    return cases
+
+
 def evaluate():
+    cases = load_cases(Path('cases.csv'))
     REPORT.mkdir(exist_ok=True)
     review = Path('output/review')
     review.mkdir(parents=True, exist_ok=True)
-    with open('cases.csv', encoding='utf-8') as file:
-        cases = list(csv.DictReader(file))
-    assert [c['id'] for c in cases] == [f'{i:02}' for i in range(1, 21)]
     rows, histograms, angles = [], [], []
     for case in cases:
         number = case['id']
-        image = cv.imread(f'data/{number}.png')
-        if image is None:
-            raise FileNotFoundError('먼저 prepare.py로 공식 ZIP을 준비하세요.')
+        try:
+            image = read_image(Path('data') / f'{number}.png')
+        except (OSError, ValueError) as exc:
+            raise ValueError(f'{exc} prepare.py로 공식 사진을 다시 준비하세요.') from exc
         side = max(image.shape[:2])
         coords = case['corners']
-        ref = np.float32(coords.split()).reshape(4, 2) * (side / 1000) if coords else None
+        ref = None
+        if coords is not None:
+            ref = coords * (side / 1000)
+            if (ref >= image.shape[1::-1]).any():
+                raise ValueError(f'{number}번 기준점이 사진 밖에 있습니다. 사진과 cases.csv를 확인하세요.')
         gray = cv.cvtColor(image, cv.COLOR_BGR2GRAY)
         histograms.append(np.bincount(gray.ravel(), minlength=256) * 100 / gray.size)
         row = dict(id=number, group=case['group'], mean=round(gray.mean(), 2),
@@ -98,11 +136,11 @@ def evaluate():
             row[key], row[key + '_err_pct'] = assess(points, ref, side)
             row[key + '_edges'] = cv.countNonZero(edges)
             if key == 'A':
-                cv.imwrite(str(review / f'{number}_outline.jpg'), overlay(image, points))
-                cv.imwrite(str(review / f'{number}_edges.png'), edges)
+                save(review / f'{number}_outline.jpg', overlay(image, points), verbose=False)
+                save(review / f'{number}_edges.png', edges, verbose=False)
                 if points is not None:
                     scan = rectify(image, points, SIZES[case['format']])
-                    cv.imwrite(str(review / f'{number}_scan.png'), scan)
+                    save(review / f'{number}_scan.png', scan, verbose=False)
         rows.append(row)
 
         if case['group'] == '정면':
@@ -111,10 +149,10 @@ def evaluate():
             points = detect(scene)[2]
             status, error = assess(points, target, 1000)
             angles.append(dict(source=number, angle=angle, status=status, error_pct=error))
-            cv.imwrite(str(review / f'tilt_{angle}.jpg'), overlay(scene, points))
+            save(review / f'tilt_{angle}.jpg', overlay(scene, points), verbose=False)
             if points is not None:
                 flat = rectify(scene, points, SIZES[case['format']])
-                cv.imwrite(str(review / f'tilt_{angle}_scan.png'), flat)
+                save(review / f'tilt_{angle}_scan.png', flat, verbose=False)
 
     write_csv('scores.csv', rows)
     write_csv('tilt.csv', angles)
@@ -131,4 +169,10 @@ def evaluate():
 
 
 if __name__ == '__main__':
-    evaluate()
+    try:
+        evaluate()
+    except (OSError, ValueError, csv.Error, cv.error) as exc:
+        sys.exit(f'평가 중단 — {exc}')
+    except KeyboardInterrupt:
+        print('평가를 취소했습니다.', file=sys.stderr)
+        sys.exit(130)
