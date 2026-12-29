@@ -1,42 +1,64 @@
 # A3-1 · OpenCV 문서 스캐너
 
-사진에서 문서 네 모서리를 찾아 정면으로 펴고 흑백 PNG로 저장한다. [분석 보고서](REPORT.md)에서 표준 원본 20장의 성공률과 실패 원인을 볼 수 있다.
+사진에서 문서 네 모서리를 찾아 정면으로 펴고 흑백 PNG로 저장한다. 표준 원본 20장에서 9장을 올바르게 변환했다. 사각형이 검출돼도 문서 내부의 표만 선택하면 실패로 판정했다.
 
-[발표 노트](PRESENTATION.md)에는 1분 설명문, 시연 순서와 예상 질문을 정리했다.
+처음 공부할 때는 [선행지식](PRESENTATION.md#선행지식)과 [전문 용어 해설](PRESENTATION.md#전문-용어-해설)을 먼저 읽는다. 발표를 준비할 때는 [1분 설명과 시연 순서](PRESENTATION.md#1분-설명), 평가 근거가 필요할 때는 [분석 보고서](REPORT.md)를 참고한다.
 
-## 처음 실행할 때
+## 빠른 실행
 
-Python 3.8 이상과 데스크톱 환경을 사용한다. 아래 명령은 저장소의 `a3-1` 폴더에서 실행한다. 검증 환경은 macOS, Python 3.9.6, OpenCV 5.1.0, NumPy 2.0.2, Matplotlib 3.9.4다.
+uv와 Python 3.8 이상을 사용한다. 아래 명령은 macOS 터미널 기준이다. 다른 위치에 저장소를 받았다면 첫 줄의 경로를 해당 저장소의 `a3-1`로 바꾼다.
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-curl -fL https://download.codyssey.kr/cv19_test_images.zip -o cv19.zip
-python prepare.py cv19.zip
-python scanner.py data/15.png --format card
+cd ~/Desktop/Codyssey-workstation/a3-1
+uv sync --locked
 ```
 
-공식 ZIP의 체크섬과 파일 순서를 확인해 `data/01.png`부터 `20.png`까지 저장한다. 이미 준비한 폴더에서는 가상환경 활성화 후 스캐너만 실행하면 된다. 별도 사진은 ZIP 없이 사용할 수 있다.
+**표준 사진이 이미 있으면** 다음 한 줄로 명함 스캔을 시작한다.
+
+```bash
+uv run --locked scanner.py data/15.png --format card
+```
+
+**처음 내려받은 저장소라면** 아래 명령으로 [공식 테스트셋](https://download.codyssey.kr/cv19_test_images.zip)을 한 번 준비한다. `prepare.py`는 ZIP의 SHA-256 체크섬이 일치할 때만 내부 순서대로 `data/01.png`부터 `data/20.png`까지 저장한다.
+
+```bash
+curl -fL https://download.codyssey.kr/cv19_test_images.zip -o cv19.zip
+uv run --locked prepare.py cv19.zip
+uv run --locked scanner.py data/15.png --format card
+```
+
+**개인 사진을 스캔할 때는** ZIP 없이 `uv run --locked scanner.py`를 실행하고 사진 경로를 입력한다. 파일 이름에 공백이 있으면 `uv run --locked scanner.py "사진 경로.jpg"`처럼 따옴표로 묶는다.
+
+## uv 프로젝트 구성
+
+| 항목 | 역할 |
+|---|---|
+| [pyproject.toml](pyproject.toml) | 지원하는 Python 범위와 직접 사용하는 OpenCV, NumPy, Matplotlib을 선언한다. |
+| [uv.lock](uv.lock) | Python 버전과 플랫폼 조건에 맞는 의존성 버전과 배포 파일 정보를 기록한다. Git에 함께 커밋한다. |
+| `.venv/` | uv가 프로젝트 안에 관리하는 실행 환경이다. Git에 포함하지 않는다. |
+| `uv sync --locked` | 잠금 파일을 바꾸지 않고 환경을 맞춘다. 설정과 잠금 파일이 맞지 않으면 중단한다. |
+| `uv run --locked` | 가상환경을 별도로 활성화하지 않고 프로젝트 환경에서 뒤의 명령을 실행한다. |
+
+의존성을 의도적으로 변경할 때는 `pyproject.toml`을 수정한 뒤 `uv lock`과 `uv sync --locked`를 실행한다. 변경된 두 파일을 함께 검토한다. 기존 평가 환경은 macOS와 Python 3.9.6이다. Python 3.14.7 새 환경에서도 같은 평가 CSV를 확인했다. Matplotlib 버전에 따라 그래프의 글꼴과 배치가 조금 달라질 수 있다.
 
 ## 조작법
 
-- `python scanner.py` 실행 후 사진 경로를 입력하거나 `python scanner.py "사진 경로.jpg"`로 바로 연다.
 - 원본, 흑백·블러, Canny, 윤곽선, 스캔 결과 창이 열린다. 4번 창에서 빨간 선과 노란 점이 종이 바깥쪽을 따르는지 먼저 본다.
 - Controls에서 블러와 두 임계값을 바꾼다. 블러 눈금 n은 홀수 커널 2n+1이다. High가 Low 이하이면 실제 High는 Low+1이다. 적용값은 창의 숫자로 확인한다.
 - `s`로 현재 스캔을 `output/`에 저장한다. `q`나 Esc로 종료한다. 미검출 시 저장하지 않는다.
 - 출력 규격은 `--format a4`(기본), `landscape`, `receipt`, `card` 중 직접 선택한다. 규격이 맞지 않으면 글자가 늘어날 수 있다.
-- `python scanner.py --camera`로 웹캠을 연다. OS에서 카메라 사용 권한이 필요하며 키 조작은 같다.
+- `uv run --locked scanner.py --camera`로 웹캠을 연다. OS에서 카메라 사용 권한이 필요하며 키 조작은 같다.
 
 ## 재현과 테스트
 
 ```bash
-python scanner.py data/09.png --format receipt --params 5 20 60 --no-gui
-python -m unittest -v
-python evaluate.py
+uv lock --check
+uv run --locked python -m unittest -v
+uv run --locked scanner.py data/09.png --format receipt --params 5 20 60 --no-gui
+uv run --locked evaluate.py
 ```
 
-GUI 없는 실행은 `output/09_scan.png`처럼 같은 이름의 결과를 갱신한다. 검출 실패 시 종료 코드는 1이다. 평가 스크립트는 원본을 변경하지 않는다.
+단위 테스트는 표준 사진 없이 실행할 수 있다. 마지막 두 명령에는 표준 사진이 필요하다. GUI 없는 실행은 `output/09_scan.png`처럼 같은 이름의 결과를 갱신한다. 검출 실패 시 종료 코드는 1이다. 평가 스크립트는 원본을 유지하고 `results/`의 표와 그래프를 다시 만든다.
 
 | 파일 | 용도 |
 |---|---|
@@ -47,4 +69,4 @@ GUI 없는 실행은 `output/09_scan.png`처럼 같은 이름의 결과를 갱�
 | [tilt.csv](results/tilt.csv) | 별도 각도 실험 결과 |
 | `output/review/` | 로컬 검토용 윤곽선·엣지·변환 결과. 오검출 후보도 포함 |
 
-원본, 개별 스캔, 가상환경은 Git에 포함하지 않는다. 과제 범위에서 보너스인 직접 구현한 가우시안 필터, 자동 종횡비 결정, PDF 출력은 제외했다.
+원본, 개별 스캔, 가상환경은 Git에 포함하지 않는다. 보너스인 가우시안 필터 직접 구현, 자동 종횡비 결정, PDF 출력은 제외했다.
