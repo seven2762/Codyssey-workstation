@@ -123,10 +123,10 @@
 
 ### 1. Python 함수와 이미지 배열 읽기
 
-함수는 입력을 받아 처리한 값을 돌려준다. 아래 코드는 [scanner.py](scanner.py)의 검출 함수가 어떤 정보를 주는지 확인하는 예다. [README](README.md)의 표준 사진 준비를 마친 뒤 `a3-1`에서 실행한다.
+함수는 입력을 받아 처리한 값을 돌려준다. 아래 코드는 [scanner.py](scanner.py)의 검출 함수가 어떤 정보를 주는지 확인하는 예다. [README](README.md)의 표준 사진 준비를 마친 뒤 `a3-1`에서 `source .venv/bin/activate`로 가상환경을 활성화하고 실행한다.
 
 ```bash
-uv run --locked python - <<'PY'
+python - <<'PY'
 import cv2 as cv
 from scanner import detect
 
@@ -233,13 +233,13 @@ PY
 
 ```bash
 cd ~/Desktop/Codyssey-workstation/a3-1
-uv sync --locked
+source .venv/bin/activate
 ```
 
 **① 명함으로 처리 순서를 설명한다.**
 
 ```bash
-uv run --locked scanner.py data/15.png --format card
+python scanner.py data/15.png --format card
 ```
 
 1번 창에서 비스듬한 명함을 가리킨다. 2번은 흑백과 블러, 3번은 경계다. 4번의 빨간 선과 노란 네 점을 짚고 5번에서 글자가 수평으로 펴지는 모습을 보여준다. 명함용 크기는 실행할 때 직접 골랐다.
@@ -247,8 +247,8 @@ uv run --locked scanner.py data/15.png --format card
 **② 블러만 바꿔 두 사진이 반대로 반응하는 모습을 보여준다.**
 
 ```bash
-uv run --locked scanner.py data/09.png --format receipt --params 3 30 90
-uv run --locked scanner.py data/19.png --params 3 30 90
+python scanner.py data/09.png --format receipt --params 3 30 90
+python scanner.py data/19.png --params 3 30 90
 ```
 
 각 실행에서 Low 30, High 90은 그대로 두고 Blur 눈금을 1에서 2로 옮긴다. 실제 커널은 2n+1이므로 3×3에서 5×5로 바뀐다. 첫 창을 종료하면 다음 명령을 실행한다.
@@ -261,7 +261,7 @@ uv run --locked scanner.py data/19.png --params 3 30 90
 **③ 실패 사례로 평가 기준을 설명한다.**
 
 ```bash
-uv run --locked scanner.py data/02.png --format landscape
+python scanner.py data/02.png --format landscape
 ```
 
 4번 창에서 빨간 선이 종이 끝 대신 품목 표를 따라가는 것을 보여준다. “파일을 저장할 수 있어도 문서 전체가 아니면 실패입니다.”라고 설명한다.
@@ -271,7 +271,7 @@ uv run --locked scanner.py data/02.png --format landscape
 [scanner.py](scanner.py)를 열고 **15번 명함을 읽어서 저장할 때 어떤 값이 어디로 넘어가는지** 따라가 보자. 파일 맨 아래의 `if __name__ == '__main__'`부터 읽으면 된다. 아래 함수 이름을 누르면 해당 코드로 이동한다.
 
 ```bash
-uv run --locked scanner.py data/15.png --format card
+python scanner.py data/15.png --format card
 ```
 
 | 동작 | 호출 순서 |

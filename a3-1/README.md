@@ -3,44 +3,54 @@
 사진에서 문서 네 모서리를 찾아 정면으로 펴고 흑백 PNG로 저장한다. 표준 원본 20장에서 9장을 올바르게 변환했다. 사각형이 검출돼도 문서 내부의 표만 선택하면 실패로 판정했다.
 
 처음이라면 **[사진 한 장으로 이해하기](PRESENTATION.md#사진-한-장으로-이해하기)**에서 작은 모눈표로 문서 경계를 찾아보자. [선행지식](PRESENTATION.md#선행지식)과 [전문 용어 해설](PRESENTATION.md#전문-용어-해설)은 필요한 부분을 찾아 읽으면 된다.
- 코드의 실행 순서와 설계 이유는 [scanner.py 함수별 해설](PRESENTATION.md#함수별-해설)에서 15번 명함 예시로 따라갈 수 있다. 발표를 준비할 때는 [1분 설명과 시연 순서](PRESENTATION.md#1분-설명), 평가 근거가 필요할 때는 [분석 보고서](REPORT.md)를 참고한다.
+
+코드의 실행 순서와 설계 이유는 [scanner.py 함수별 해설](PRESENTATION.md#함수별-해설)에서 15번 명함 예시로 따라갈 수 있다. 발표를 준비할 때는 [1분 설명과 시연 순서](PRESENTATION.md#1분-설명), 평가 근거가 필요할 때는 [분석 보고서](REPORT.md)를 참고한다.
 
 ## 빠른 실행
 
-uv와 Python 3.8 이상을 사용한다. 아래 명령은 macOS 터미널 기준이다. 다른 위치에 저장소를 받았다면 첫 줄의 경로를 해당 저장소의 `a3-1`로 바꾼다.
+Python 3.8 이상의 내장 `venv`와 `pip`를 사용한다. 아래 명령은 macOS 터미널 기준이며, 저장소 위치가 다르면 첫 줄을 실제 과제 폴더 경로로 바꾼다.
+
+**처음 설치할 때** 프로젝트 폴더 안에 가상환경을 만들고 [requirements.txt](requirements.txt)의 패키지를 설치한다.
 
 ```bash
 cd ~/Desktop/Codyssey-workstation/a3-1
-uv sync --locked
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
+**다음에 새 터미널을 열 때**는 폴더 이동과 활성화만 하면 된다. 아래 실행 예시는 모두 가상환경이 활성화된 상태를 기준으로 한다.
+
+```bash
+cd ~/Desktop/Codyssey-workstation/a3-1
+source .venv/bin/activate
 ```
 
 **표준 사진이 이미 있으면** 다음 한 줄로 명함 스캔을 시작한다.
 
 ```bash
-uv run --locked scanner.py data/15.png --format card
+python scanner.py data/15.png --format card
 ```
 
 **처음 내려받은 저장소라면** 아래 명령으로 [공식 테스트셋](https://download.codyssey.kr/cv19_test_images.zip)을 한 번 준비한다. `prepare.py`는 ZIP의 SHA-256 체크섬이 일치할 때만 내부 순서대로 `data/01.png`부터 `data/20.png`까지 저장한다.
 
 ```bash
 curl -fL https://download.codyssey.kr/cv19_test_images.zip -o cv19.zip
-uv run --locked prepare.py cv19.zip
-uv run --locked scanner.py data/15.png --format card
+python prepare.py cv19.zip
+python scanner.py data/15.png --format card
 ```
 
-**개인 사진을 스캔할 때는** ZIP 없이 `uv run --locked scanner.py`를 실행하고 사진 경로를 입력한다. 파일 이름에 공백이 있으면 `uv run --locked scanner.py "사진 경로.jpg"`처럼 따옴표로 묶는다.
+**개인 사진을 스캔할 때는** ZIP 없이 `python scanner.py`를 실행하고 사진 경로를 입력한다. 파일 이름에 공백이 있으면 `python scanner.py "사진 경로.jpg"`처럼 따옴표로 묶는다.
 
-## uv 프로젝트 구성
+## 가상환경 관리
 
-| 항목 | 역할 |
-|---|---|
-| [pyproject.toml](pyproject.toml) | 지원하는 Python 범위와 직접 사용하는 OpenCV, NumPy, Matplotlib을 선언한다. |
-| [uv.lock](uv.lock) | Python 버전과 플랫폼 조건에 맞는 의존성 버전과 배포 파일 정보를 기록한다. Git에 함께 커밋한다. |
-| `.venv/` | uv가 프로젝트 안에 관리하는 실행 환경이다. Git에 포함하지 않는다. |
-| `uv sync --locked` | 잠금 파일을 바꾸지 않고 환경을 맞춘다. 설정과 잠금 파일이 맞지 않으면 중단한다. |
-| `uv run --locked` | 가상환경을 별도로 활성화하지 않고 프로젝트 환경에서 뒤의 명령을 실행한다. |
+- 설치 목록은 `requirements.txt`에서 관리한다. OpenCV는 사진 처리와 GUI, NumPy는 배열 연산, Matplotlib은 평가 그래프에 사용한다.
+- 패키지 목록이 바뀌면 활성화한 상태에서 `python -m pip install -r requirements.txt`를 다시 실행한다. `python -m pip check`로 의존성 충돌을 확인할 수 있다.
+- 활성화를 생략하고 `.venv/bin/python scanner.py data/15.png --format card`처럼 직접 실행해도 된다. IDE에서 선택할 인터프리터는 `a3-1/.venv/bin/python`이다.
+- 작업이 끝나면 `deactivate`로 가상환경에서 나온다. `.venv/`는 각 컴퓨터에서 생성하며 Git에 올리지 않는다.
 
-의존성을 의도적으로 변경할 때는 `pyproject.toml`을 수정한 뒤 `uv lock`과 `uv sync --locked`를 실행한다. 변경된 두 파일을 함께 검토한다. 기존 평가 환경은 macOS와 Python 3.9.6이다. Python 3.14.7 새 환경에서도 같은 평가 CSV를 확인했다. Matplotlib 버전에 따라 그래프의 글꼴과 배치가 조금 달라질 수 있다.
+검증 환경은 macOS, Python 3.9.6, OpenCV 5.1.0, NumPy 2.0.2, Matplotlib 3.9.4다. requirements.txt에는 과제에서 요구하는 최소 버전을 지정했다.
 
 ## 조작법
 
@@ -48,7 +58,7 @@ uv run --locked scanner.py data/15.png --format card
 - Controls에서 블러와 두 임계값을 바꾼다. 블러 눈금 n은 홀수 커널 2n+1이다. High가 Low 이하이면 실제 High는 Low+1이다. 적용값은 창의 숫자로 확인한다.
 - `s`로 현재 스캔을 `output/`에 저장한다. `q`나 Esc로 종료한다. 미검출 시 저장하지 않는다.
 - 출력 규격은 `--format a4`(기본), `landscape`, `receipt`, `card` 중 직접 선택한다. 규격이 맞지 않으면 글자가 늘어날 수 있다.
-- `uv run --locked scanner.py --camera`로 웹캠을 연다. OS에서 카메라 사용 권한이 필요하며 키 조작은 같다.
+- `python scanner.py --camera`로 웹캠을 연다. OS에서 카메라 사용 권한이 필요하며 키 조작은 같다.
 
 ## 오류가 날 때
 
@@ -66,10 +76,10 @@ uv run --locked scanner.py data/15.png --format card
 ## 재현과 테스트
 
 ```bash
-uv lock --check
-uv run --locked python -m unittest -v
-uv run --locked scanner.py data/09.png --format receipt --params 5 20 60 --no-gui
-uv run --locked evaluate.py
+python -m pip check
+python -m unittest -v
+python scanner.py data/09.png --format receipt --params 5 20 60 --no-gui
+python evaluate.py
 ```
 
 단위 테스트는 표준 사진 없이 실행할 수 있다. 마지막 두 명령에는 표준 사진이 필요하다. GUI 없는 실행은 `output/09_scan.png`처럼 같은 이름의 결과를 갱신한다. 검출 실패 시 종료 코드는 1이다. 평가 스크립트는 원본을 유지하고 `results/`의 표와 그래프를 다시 만든다.
